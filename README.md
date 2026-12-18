@@ -17,7 +17,7 @@ Firefox lets the user switch off the host permissions for Cardmarket and PostNL.
 ## Layout
 
 - `extension/` - the extension itself.
-- `tools/` - build and test scripts: `build-data.mjs`, `icons.mjs`, `pack.mjs`, `sign.mjs`, `ext-test.mjs`.
+- `tools/` - build and test scripts: `build-data.mjs`, `icons.mjs`, `pack.mjs`, `sign.mjs`, `ext-test.mjs`, `pnl-live.mjs`.
 - `methods.psd1`, `countries.psd1`, `shipping-costs.csv` - data sources for `extension/data/*.json`.
 - `shipping-costs/` - one text file per country with Cardmarket's shipping table. Reference copies only: no tool reads them. `shipping-costs.csv` is the only rate input of the data build; edit it directly.
 - `cdp/config.mjs` - loads the two `.psd1` files for `build-data.mjs`.
@@ -44,6 +44,7 @@ The tools run on Windows and macOS.
 - `pack.mjs` needs the system's own bsdtar: `tar.exe` from the Windows System32 folder (Windows 10 1803 or later) or `/usr/bin/tar` on macOS.
 - `icons.mjs` needs Google Chrome in its default place: `%ProgramFiles%\Google\Chrome\Application` on Windows, `/Applications/Google Chrome.app` on macOS.
 - `ext-test.mjs` is a manual driver, not part of `npm test`. It needs the same Chrome install, and Cardmarket and PostNL logged in in the profile `cm-labels/chrome-cdp` under `%LOCALAPPDATA%` (Windows) or `~/Library/Application Support` (macOS).
+- `pnl-live.mjs` is a manual check of the PostNL cart flow on the real site, not part of `npm test`. It needs the same Chrome install and no login. `node tools/pnl-live.mjs` puts one tracked label per EU country in a cart, in a browser profile of its own (`cm-labels/chrome-pnl-live`), and prints the form PostNL showed for each country and the price. It never pays. Run it when a label fails in a new way: exit code 1 means a label failed, and `CHANGED` means PostNL moved a country to its other address form.
 - `sign.mjs` runs on any platform with Node and npm; it fetches `web-ext` through `npx`.
 
 The `.xpi` from `pack.mjs` is unsigned and is the same archive as the `.zip`. Release Firefox refuses an unsigned add-on except as a temporary add-on. To get a signed `.xpi`, set `WEB_EXT_API_KEY` and `WEB_EXT_API_SECRET` (from the addons.mozilla.org API key page), then run `node tools/sign.mjs`. It signs as an unlisted add-on and writes the signed file to `dist/`; each upload needs a new `version` in `extension/manifest.json`.
@@ -77,6 +78,8 @@ An item stops, and the others continue, when:
 - the address has no house number and PostNL needs one for that country;
 - PostNL shows another address after a suggestion than the one of the sale;
 - PostNL does not show the products of the country within 15 seconds.
+
+`node tools/pnl-live.mjs` checks all of this against the real PostNL site (see Scripts).
 
 A phone number that PostNL rejects is left out, and the log says so.
 
