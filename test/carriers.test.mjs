@@ -49,7 +49,7 @@ test('NL plans unchanged: the fixture plans exactly as before carriers, apart fr
   const p = planSales(nlSales, nl, 'NL', BRACKETS);
   assert.ok(p.stamps.every(g => g.carrier === 'postnl' && g.weights.length === g.qty));
   assert.ok(p.tracked.every(t => t.carrier === 'postnl'));
-  const bare = ({ carrier, weights, ...rest }) => rest;
+  const bare = ({ carrier, weights, StreetLine, ...rest }) => rest;
   const now = JSON.parse(JSON.stringify({ ...p, stamps: p.stamps.map(bare), tracked: p.tracked.map(bare) }));
   assert.deepEqual(now, before);
   // the fixture covers both brackets, a heavy letter and every tracked branch

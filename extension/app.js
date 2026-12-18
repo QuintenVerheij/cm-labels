@@ -122,7 +122,7 @@ function cartSummary(c) {
 let lastKey = '';
 function renderLog() {
   const el = $('#log'), atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 20;
-  el.innerHTML = state.log.map(({ line: l, cls }) => { const e = esc(l), c = cls ?? (/FAILED|ERROR|CHECK THE CART/.test(l) ? 'e' : /in its cart|Cart:|done|Logged in/.test(l) ? 'g' : /manual address|suffix|guess|Not logged in|cookie/i.test(l) ? 'y' : ''); return c ? `<span class="${c}">${e}</span>` : e; }).join('\n') || t('log.empty');
+  el.innerHTML = state.log.map(({ line: l, cls }) => { const e = esc(l), c = cls ?? (/FAILED|ERROR|CHECK THE CART/.test(l) ? 'e' : /in its cart|Cart:|done|Logged in/.test(l) ? 'g' : /manual address|address fields|phone number|suffix|guess|Not logged in|cookie/i.test(l) ? 'y' : ''); return c ? `<span class="${c}">${e}</span>` : e; }).join('\n') || t('log.empty');
   if (atEnd) el.scrollTop = el.scrollHeight;
 }
 function addressText(row) {

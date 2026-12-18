@@ -20,7 +20,7 @@
 //              in the order of ids, so a module can bracket again (a run saved before weights has none). country
 //              is PostNL's (Dutch) name from countries.psd1: another carrier goes by iso.
 //     tracked  labels from planSales: Id, Iso, Country (PostNL's name), Product, Option, Seen, Grams, First, Last,
-//              Postcode, Town, the address fields (NL: Street, Number, Suffix, SuffixKey; else AddressLine and
+//              Postcode, Town, the address fields (NL: Street, Number, Suffix, SuffixKey; else AddressLine, StreetLine and
 //              Manual), Phone, Email, carrier. Product and Option are the names in methods.psd1, which are
 //              PostNL's: another carrier needs its own mapping to its products (its origin's methods file names
 //              them, or the module maps them). A tracked method is Service tracked (postnl is the older name).

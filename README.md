@@ -63,6 +63,22 @@ After a load, a table lists every order with its number, last name, country, qua
 - Stamp codes come in two weights: up to 20 g and up to 50 g. A sale over 50 g, or without a weight, gets its label printed and its stamp left to buy by hand.
 - Tracked sales are matched to a PostNL product and option through `methods.psd1`; the smallest PostNL weight band that holds the weight in the method name is chosen.
 
+## Addresses outside NL
+
+PostNL has two recipient forms outside NL, and the extension reads which one the page shows.
+
+- **Lookup form** (Austria, Belgium, France, Germany and Spain in December 2026). The extension searches with the street and house number only, then with the street line as the buyer wrote it. It chooses a suggestion only when that suggestion is the address: the same street and number, and the postcode of the sale. Then it compares the address PostNL shows. Extra address text (apartment, floor, c/o) goes in after the choice. When PostNL finds nothing, or nothing clear, the address goes in the separate fields and the cart row says "manual address": PostNL did not check it.
+- **Direct form** (the other EU countries). Street, house number, suffix, postcode and town go in their own fields. PostNL checks nothing there, so the cart row always says "manual address".
+
+An item stops, and the others continue, when:
+
+- the street, the house number, the suffix or the town is longer than 35 characters (PostNL's limit);
+- the address has no house number and PostNL needs one for that country;
+- PostNL shows another address after a suggestion than the one of the sale;
+- PostNL does not show the products of the country within 15 seconds.
+
+A phone number that PostNL rejects is left out, and the log says so.
+
 ## Licence
 
 MIT. See `LICENSE`. The bundled `extension/vendor/bwip-js` keeps its own licence in `extension/vendor/bwip-js/LICENSE`.
