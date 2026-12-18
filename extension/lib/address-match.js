@@ -8,14 +8,16 @@
 // goes in the separate fields by hand, unchecked but as the buyer wrote it.
 
 // Words and numbers of an address text: lower case, no accents, "ß" = "ss", "str." at the end of a word =
-// "strasse", split at everything that is not a letter or a digit. A house number takes its suffix with it
-// ("12 a", "12-A", "12a" -> 12a; "12 bis" -> 12bis), so 12 and 12A are different and so are 131 and "13 1".
+// "strasse", split at everything that is not a letter or a digit of any script (Greek and Cyrillic words stay
+// words). A house number takes its suffix with it ("12 a", "12-A", "12a" -> 12a; "12 bis" -> 12bis), so 12 and
+// 12A are different and so are 131 and "13 1".
+const FOLD = { ø: 'o', ł: 'l', đ: 'd', ð: 'd', þ: 'th', æ: 'ae', œ: 'oe', ı: 'i' };
+const fold = s => String(s ?? '').toLowerCase().replace(/ß/g, 'ss').normalize('NFD').replace(/\p{Mn}/gu, '').replace(/[øłđðþæœı]/g, c => FOLD[c]);
 export function tokens(s) {
-  const raw = String(s ?? '').toLowerCase().replace(/ß/g, 'ss').normalize('NFD').replace(/\p{Mn}/gu, '')
-    .replace(/str\.?(?=[\s,]|$)/g, 'strasse').replace(/(\d)([a-z])/g, '$1 $2').split(/[^a-z0-9]+/).filter(Boolean);
+  const raw = fold(s).replace(/str\.?(?=[\s,\d]|$)/g, 'strasse ').replace(/(\d)(\p{L})/gu, '$1 $2').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   const out = [];
   for (const t of raw) {
-    if (/^([a-z]|bis|ter|quater)$/.test(t) && /^\d+$/.test(out[out.length - 1] ?? '')) out[out.length - 1] += t;
+    if (/^(\p{L}|bis|ter|quater)$/u.test(t) && /^\d+$/.test(out[out.length - 1] ?? '')) out[out.length - 1] += t;
     else out.push(t);
   }
   return out;
@@ -24,6 +26,10 @@ export const Loose = s => tokens(s).join('');
 const key = s => tokens(s).join(' ');
 const isNumber = t => /^\d/.test(t);
 const sameSet = (a, b) => a.length === b.length && [...a].sort().join(' ') === [...b].sort().join(' ');
+// Small words that PostNL leaves out of a street name ("Calle de Alcalá" is "Calle Alcala"). Any other short
+// word tells streets apart: "Rue du Dr Roux" is not "Rue Roux", "Am Markt" is not "Markt", "Via XX Settembre"
+// is not "Via Settembre".
+const SMALL = new Set(['de', 'del', 'della', 'dello', 'delle', 'dei', 'des', 'du', 'd', 'la', 'le', 'l', 'el', 'los', 'las', 'les', 'di', 'da', 'do', 'dos', 'das', 'y', 'i', 'e']);
 
 const houseNumber = m => m.Nr + (m.Ext ? (m.Ext.length === 1 ? m.Ext : ' ' + m.Ext) : '');
 
@@ -43,34 +49,47 @@ export function queries(iso, p) {
 function hasPostcode(s, postcode) {
   const pc = tokens(postcode).join('');
   if (!pc) return false;
-  const text = String(s ?? '').toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '');
-  return new RegExp(`(?<![a-z0-9])${[...pc].join('[\\s-]?')}(?![a-z0-9])`).test(text);
+  return new RegExp(`(?<![\\p{L}\\p{N}])${[...pc].join('[\\s-]?')}(?![\\p{L}\\p{N}])`, 'u').test(fold(s));
+}
+
+// Is this street part ("Stephansplatz 3", "55 RUE DU FAUBOURG SAINT HONORÉ") the street and house number of
+// the sale? 'exact', 'close' or null.
+//   exact: the words and numbers of the sale's street + house number, in the same order (number first or last).
+//          Without a house number in the sale: those of the street line as written. The street line with its
+//          extra text ("Stephansplatz 5/3") is not a key when it could be split: the extra text goes in its own
+//          fields after the choice.
+//   close: PostNL leaves small words out. The house number with its suffix at the start or the end, the other
+//          numbers in the same order ("Via 4 Novembre 10" is not "Via 10 Novembre 4"), the same words of 4
+//          letters or more, and the same short words but for the small ones (SMALL). "3 Rue Pasteur" is not
+//          "3 Rue Louis Pasteur", "Hauptstraße 12a" is not "Hauptstraße 12".
+// A split that the street line does not back chooses nothing: "Hauptstraße 12-A" is split as number 12 with the
+// extra text A, and number 12 is another house.
+function streetIs(head, p) {
+  const m = p.Manual, h = tokens(head);
+  if (!h.some(t => !isNumber(t))) return null;
+  if (!m) return h.join(' ') === key(p.StreetLine) ? 'exact' : null;
+  const nr = tokens(`${m.Nr}${m.Ext}`).join(''), street = tokens(m.Street);
+  if (p.StreetLine && !tokens(p.StreetLine).includes(nr)) return null;
+  if ([[...street, nr], [nr, ...street]].some(k => k.join(' ') === h.join(' '))) return 'exact';
+  const split = list => ({ nums: list.filter(isNumber), long: list.filter(t => !isNumber(t) && t.length >= 4), short: list.filter(t => !isNumber(t) && t.length < 4 && !SMALL.has(t)) });
+  const a = split(h), w = split(street);
+  if (!w.long.length || !sameSet(a.long, w.long) || !sameSet(a.short, w.short)) return null;
+  // the house number is the first or the last word; the numbers of the street name follow in their order
+  const rest = h[h.length - 1] === nr ? h.slice(0, -1) : h[0] === nr ? h.slice(1) : null;
+  return rest && rest.filter(isNumber).join(' ') === w.nums.join(' ') ? 'close' : null;
 }
 
 // A suggestion reads "Stephansplatz 3, 1010 Wien, Austria" (FR: "55 RUE X, 8E ARRONDISSEMENT, 75008 PARIS,
 // France"): the part before the first comma is the street with the house number, the rest holds the postcode.
-// Returns the index of the one suggestion that is the address, or -1. The postcode must be in the rest.
-//   exact: the street part has the words and numbers of the sale's street + house number, in the same order
-//          (number first or last). Without a house number in the sale: those of the street line as written.
-//          The street line with its extra text ("Stephansplatz 5/3") is not a key when it could be split: the
-//          extra text goes in its own fields after the choice.
-//   close: PostNL leaves small words out ("Calle de Alcalá 50" is "Calle Alcala 50"). The same numbers with
-//          the same suffixes, the same words of 4 letters or more, and no short word that the sale does not
-//          have. "3 Rue Pasteur" is not "3 Rue Louis Pasteur", "Hauptstraße 12a" is not "Hauptstraße 12".
-// A tier with two different suggestions chooses none: PostNL's text is then not enough to tell them apart.
+// Returns the index of the one suggestion that is the address (streetIs, and the postcode of the sale in the
+// rest), or -1. Exact goes before close. A tier with two different suggestions chooses none: PostNL's text is
+// then not enough to tell them apart.
 export function pickSuggestion(texts, p) {
-  const m = p.Manual;
-  const keys = new Set((m ? [`${m.Street} ${m.Nr}${m.Ext}`, `${m.Nr}${m.Ext} ${m.Street}`] : [p.StreetLine]).map(key).filter(Boolean));
   const parts = texts.map((t, i) => { const c = String(t).indexOf(','); return { i, head: c < 0 ? String(t) : String(t).slice(0, c), rest: c < 0 ? '' : String(t).slice(c), all: key(t) }; })
-    .filter(x => hasPostcode(x.rest, p.Postcode));
+    .filter(x => hasPostcode(x.rest, p.Postcode)).map(x => ({ ...x, is: streetIs(x.head, p) }));
   const one = list => (list.length && list.every(x => x.all === list[0].all) ? list[0].i : -1);
-  const exact = parts.filter(x => keys.has(key(x.head)));
-  if (exact.length) return one(exact);
-  if (!m) return -1;
-  const split = list => ({ nums: list.filter(isNumber), long: list.filter(t => !isNumber(t) && t.length >= 4), short: list.filter(t => !isNumber(t) && t.length < 4) });
-  const w = split(tokens(`${m.Street} ${m.Nr}${m.Ext}`));
-  if (!w.long.length) return -1;
-  return one(parts.filter(x => { const h = split(tokens(x.head)); return sameSet(h.nums, w.nums) && sameSet(h.long, w.long) && h.short.every(t => w.short.includes(t)); }));
+  const exact = parts.filter(x => x.is === 'exact');
+  return one(exact.length ? exact : parts.filter(x => x.is === 'close'));
 }
 
 // What to do with PostNL's answer to one search (q addr in content/pnl.js; null = no answer in time): text, the
@@ -83,9 +102,9 @@ export function verdict(st, p) {
   return k < 0 ? { why: `no clear suggestion (${st.suggestions.join(' | ')})` } : { text: st.suggestions[k] };
 }
 
-// The address PostNL shows after the choice (the lines of the green box): the postcode of the sale, and its
-// house number with its suffix as a number of its own (12 is not 12A, and not 112).
+// The address PostNL shows after the choice (the lines of the green box, the street line first): the street
+// and house number of the sale by the same rule as for a suggestion, and its postcode in the other lines.
 export function sameAddress(box, p) {
-  if (!hasPostcode(box, p.Postcode)) return false;
-  return !p.Manual || tokens(box).includes(tokens(`${p.Manual.Nr}${p.Manual.Ext}`).join(''));
+  const lines = String(box ?? '').split('\n').map(l => l.trim()).filter(Boolean);
+  return lines.length > 1 && !!streetIs(lines[0], p) && hasPostcode(lines.slice(1).join('\n'), p.Postcode);
 }

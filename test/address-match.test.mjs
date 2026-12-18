@@ -95,13 +95,44 @@ test('queries: the clean street line first, then the line as written, without do
   assert.deepEqual(queries('DE', { Postcode: '1', Manual: null, AddressLine: 'Am Stock' }), ['Am Stock']);
 });
 
-test('sameAddress: the green box must hold the postcode and the house number', () => {
+test('sameAddress: the green box must be the street, the house number and the postcode of the sale', () => {
   const p = label('DE', 'Unter den Linden 77', '10117');
   assert.equal(sameAddress('Unter Den Linden 77\n10117 Berlin\nGermany', p), true);
   assert.equal(sameAddress('Unter Den Linden 177\n10117 Berlin\nGermany', p), false);
   assert.equal(sameAddress('Unter Den Linden 77\n10119 Berlin\nGermany', p), false);
+  assert.equal(sameAddress('Bahnhofstraße 77\n10117 Berlin\nGermany', p), false);
   assert.equal(sameAddress('', p), false);
-  assert.equal(sameAddress('Rådhuspladsen\n111 20 Stockholm', { Postcode: '11120', Manual: null }), true);
+  assert.equal(sameAddress('Unter Den Linden 77, 10117 Berlin', p), false);
+  // a number in the postcode is not the house number
+  assert.equal(sameAddress('Drottninggatan 5\n111 20 Stockholm\nSweden', label('SE', 'Drottninggatan 20', '111 20')), false);
+  assert.equal(sameAddress('55 RUE DU FAUBOURG SAINT HONORÉ\n8E ARRONDISSEMENT\n75008 PARIS\nFrance', label('FR', '55 Rue du Faubourg Saint-Honoré', '75008')), true);
+  assert.equal(sameAddress('Rose Cottage\nD02 X285 Dublin', label('IE', 'Rose Cottage', 'D02 X285')), true);
+});
+
+test('words of another script stay words', () => {
+  assert.equal(pickSuggestion(['Αθηνάς 5, 105 63 Αθήνα, Greece'], label('GR', 'Ερμού 5', '105 63')), -1);
+  assert.equal(pickSuggestion(['Αθηνάς 5, 105 63 Αθήνα, Greece', 'Ερμού 5, 105 63 Αθήνα, Greece'], label('GR', 'Ερμού 5', '105 63')), 1);
+  assert.equal(pickSuggestion(['ул. Алабин 5, 1000 София, Bulgaria'], label('BG', 'ул. Витоша 5', '1000')), -1);
+  assert.equal(pickSuggestion(['Stergade 5, 1100 København, Denmark'], label('DK', 'Østergade 5', '1100')), -1);
+  assert.equal(pickSuggestion(['Østergade 5, 1100 København, Denmark'], label('DK', 'Østergade 5', '1100')), 0);
+  assert.equal(pickSuggestion(['5, 1100 København, Denmark'], label('DK', 'Østergade 5', '1100')), -1);
+});
+
+test('numbers in a street name keep their place, and short words count unless PostNL leaves them out', () => {
+  assert.equal(pickSuggestion(['Via 10 Novembre 4, 00100 Roma, Italy'], label('IT', 'Via 4 Novembre 10', '00100')), -1);
+  assert.equal(pickSuggestion(['VIA 4 NOVEMBRE 10, 00100 Roma, Italy'], label('IT', 'Via 4 Novembre, 10', '00100')), 0);
+  assert.equal(pickSuggestion(['Straße des 135. Juni 17, 10623 Berlin, Germany'], label('DE', 'Straße des 17. Juni 135', '10623')), -1);
+  assert.equal(pickSuggestion(['5 RUE ROUX, 75015 PARIS, France'], label('FR', '5 Rue du Dr Roux', '75015')), -1);
+  assert.equal(pickSuggestion(['5 RUE JEAN, 75015 PARIS, France'], label('FR', '5 Rue St Jean', '75015')), -1);
+  assert.equal(pickSuggestion(['Markt 5, 10115 Berlin, Germany'], label('DE', 'Am Markt 5', '10115')), -1);
+  assert.equal(pickSuggestion(['Via Settembre 5, 00100 Roma, Italy'], label('IT', 'Via XX Settembre 5', '00100')), -1);
+});
+
+test('a house number that the street line does not back chooses nothing', () => {
+  const both = ['Hauptstraße 12, 10115 Berlin, Germany', 'Hauptstraße 12A, 10115 Berlin, Germany'];
+  for (const line of ['Hauptstraße 12-A', 'Hauptstraße 12 - A', 'Hauptstraße 12.A']) assert.equal(pickSuggestion(both, label('DE', line, '10115')), -1, line);
+  assert.equal(pickSuggestion(both, label('DE', 'Hauptstraße 12a', '10115')), 1);
+  assert.equal(pickSuggestion(['Hauptstrasse 5, 10115 Berlin, Germany'], label('DE', 'Hauptstr.5', '10115')), 0);
 });
 
 test('verdict: not found wins over suggestions of an older search; no answer and no clear suggestion say why', () => {
