@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Loose, queries, pickSuggestion, verdict, sameAddress } from '../extension/lib/address-match.js';
+import { Loose, tokens, queries, pickSuggestion, verdict, sameAddress } from '../extension/lib/address-match.js';
 import { splitStreet } from '../extension/lib/plan.js';
 
 // A tracked label as planSales makes it, from a street line and the extra lines.
@@ -14,7 +14,9 @@ const PARIS = ['55 RUE DU FAUBOURG SAINT HONORÉ, 8E ARRONDISSEMENT, 75008 PARIS
 test('the exact street and number wins among suggestions that only hold the number', () => {
   assert.equal(pickSuggestion(WIEN, label('AT', 'Stephansplatz 3', '1010')), 0);
   assert.equal(pickSuggestion(BRUSSEL, label('BE', 'Grote Markt 1', '1000')), 0);
-  assert.equal(pickSuggestion(WIEN, label('AT', 'Stephansplatz 5/3', '1010')), 1);
+  // 'Stephansplatz 5/3' is number 5 with extra text 3: the extra text goes in its own field, so number 5 is wanted
+  assert.equal(pickSuggestion(WIEN, label('AT', 'Stephansplatz 5/3', '1010')), -1);
+  assert.equal(pickSuggestion([...WIEN, 'Stephansplatz 5, 1010 Wien, Austria'], label('AT', 'Stephansplatz 5/3', '1010')), 5);
 });
 
 test('case, accents, hyphens, number-first order and a part between street and postcode do not matter', () => {
@@ -30,7 +32,9 @@ test('a suggestion with another postcode is never chosen', () => {
 });
 
 test('close: the same numbers and the long words of the street name', () => {
-  assert.equal(pickSuggestion(['4 AVENUE DE LA REPUBLIQUE, 75011 PARIS, France', '14 AVENUE DE LA REPUBLIQUE, 75011 PARIS, France'], label('FR', '4 Av. de la République', '75011')), 0);
+  assert.equal(pickSuggestion(['4 AVENUE REPUBLIQUE, 75011 PARIS, France', '14 AVENUE REPUBLIQUE, 75011 PARIS, France'], label('FR', '4 Avenue de la République', '75011')), 0);
+  // an abbreviation is another word: no choice
+  assert.equal(pickSuggestion(['4 AVENUE DE LA REPUBLIQUE, 75011 PARIS, France'], label('FR', '4 Av. de la République', '75011')), -1);
   // PostNL leaves the small words out (answers of 2026-12-18)
   assert.equal(pickSuggestion(['Calle Alcala 50, 28014 Madrid, MADRID, Spain'], label('ES', 'Calle de Alcalá, 50', '28014')), 0);
   assert.equal(pickSuggestion(['Carrer Ferran 1, 08002 Barcelona, BARCELONA, Spain', 'Carrer Ferran 10, 08002 Barcelona, BARCELONA, Spain', 'Carrer Ferran 11, 08002 Barcelona, BARCELONA, Spain'], label('ES', 'Carrer de Ferran 1', '08002')), 0);
@@ -40,6 +44,31 @@ test('close: the same numbers and the long words of the street name', () => {
   assert.equal(pickSuggestion(['Lindenweg 77, 10117 Berlin, Germany'], label('DE', 'Unter den Linden 77', '10117')), -1);
   // a street name of short words only has nothing to compare
   assert.equal(pickSuggestion(['Rue du Lac 3 A, 1000 Bruxelles, Belgium'], label('BE', 'Rue du Lac 3', '1000')), -1);
+});
+
+test('a house number suffix is part of the number, in both directions', () => {
+  assert.equal(pickSuggestion(['Hauptstraße 12, 10623 Berlin, Germany'], label('DE', 'Hauptstraße 12a', '10623')), -1);
+  assert.equal(pickSuggestion(['Hauptstraße 12A, 10623 Berlin, Germany'], label('DE', 'Hauptstraße 12', '10623')), -1);
+  assert.equal(pickSuggestion(['Hauptstraße 12, 10623 Berlin, Germany', 'Hauptstraße 12 A, 10623 Berlin, Germany'], label('DE', 'Hauptstraße 12a', '10623')), 1);
+  assert.equal(pickSuggestion(['12 BIS RUE DE LA PAIX, 75002 PARIS, France', '12 RUE DE LA PAIX, 75002 PARIS, France'], label('FR', '12 bis rue de la Paix', '75002')), 0);
+  const p = label('DE', 'Hauptstraße 12a', '10623');
+  assert.equal(sameAddress('Hauptstraße 12\n10623 Berlin', p), false);
+  assert.equal(sameAddress('Hauptstraße 12 A\n10623 Berlin', p), true);
+  assert.equal(sameAddress('Hauptstraße 12A\n10623 Berlin', label('DE', 'Hauptstraße 12', '10623')), false);
+});
+
+test('another street with the words of the sale in it is not the street', () => {
+  assert.equal(pickSuggestion(['3 RUE LOUIS PASTEUR, 75011 PARIS, France'], label('FR', '3 Rue Pasteur', '75011')), -1);
+  assert.equal(pickSuggestion(['5 IMPASSE VICTOR HUGO, 75011 PARIS, France'], label('FR', '5 Rue Victor Hugo', '75011')), -1);
+  assert.equal(pickSuggestion(['Alte Hauptstraße 5, 10623 Berlin, Germany'], label('DE', 'Hauptstraße 5', '10623')), -1);
+  assert.equal(pickSuggestion(['Via Garibaldi 5, 1000 Bruxelles, Belgium'], label('BE', 'Rue Garibaldi 5', '1000')), -1);
+});
+
+test('numbers are compared as numbers: 131 is not "13 1", 53 is not 5/3, 10623 is not in 110623', () => {
+  assert.equal(pickSuggestion(BRUSSEL, label('BE', 'Grote Markt 131', '1000')), -1);
+  assert.equal(pickSuggestion(WIEN, label('AT', 'Stephansplatz 53', '1010')), -1);
+  assert.equal(pickSuggestion(['Hauptstraße 12, 110623 Berlin, Germany'], label('DE', 'Hauptstraße 12', '10623')), -1);
+  assert.equal(pickSuggestion(['Storgatan 5, 111 20 Stockholm, Sweden'], label('SE', 'Storgatan 5', '11120')), 0);
 });
 
 test('two different suggestions in the best tier choose none; the same text twice chooses the first', () => {
@@ -85,6 +114,7 @@ test('verdict: not found wins over suggestions of an older search; no answer and
 
 test('Loose', () => {
   assert.equal(Loose('Hauptstr. 12 a'), 'hauptstrasse12a');
+  assert.deepEqual(tokens('Rue de la Loi 16-B, 13 1'), ['rue', 'de', 'la', 'loi', '16b', '13', '1']);
   assert.equal(Loose('Straße des 17. Juni'), 'strassedes17juni');
   assert.equal(Loose('Saint-Honoré'), 'sainthonore');
 });

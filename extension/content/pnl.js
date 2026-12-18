@@ -44,7 +44,6 @@
       case 'label': return byLabel(s.v);
       case 'cookie': return cookieBtn();
       case 'country': { const o = countryOptions(); return o.find(e => e.innerText.trim() === s.v) || (o.length === 1 ? o[0] : null); }
-      case 'sugg': return suggItems()[s.i];
       case 'suggText': return suggItems().find(b => oneLine(b) === s.v);
       case 'changeBtn': return [...document.querySelectorAll('button,a')].find(b => visible(b) && /^Adres wijzigen$/.test(oneLine(b)));
       case 'manualBtn': return [...document.querySelectorAll('button')].find(b => /losse adresvelden|zelf invullen zonder controle/.test(b.textContent));
@@ -79,7 +78,7 @@
       return {
         form: line ? 'lookup' : street ? (info ? 'manual' : 'direct') : box ? 'chosen' : null,
         loading: !!shown('.loading'),
-        notFound: [...document.querySelectorAll('.stamp-alert--error')].some(e => visible(e) && /adres/i.test(e.innerText || '')),
+        notFound: [...document.querySelectorAll('.stamp-alert--error')].some(e => visible(e) && /niet vinden/i.test(e.innerText || '')),
         suggestions: suggItems().map(oneLine),
         manualBtn: !!find({ k: 'manualBtn' }), changeBtn: !!find({ k: 'changeBtn' }),
         nrOptional: !!nr && /niet verplicht/.test(nr.labels[0].innerText), box: box ? IT(box) : '',

@@ -38,14 +38,14 @@ test('click presses an address suggestion whose text contains a deny-listed word
   const q = document.querySelectorAll;
   document.querySelectorAll = () => [button('Norderstraße 5, Norderstedt'), button('Rue du Paysan')];
   try {
-    assert.equal(window.__cmlPNL.click({ k: 'sugg', i: 0 }), true);
-    assert.equal(window.__cmlPNL.click({ k: 'sugg', i: 1 }), true);
+    assert.equal(window.__cmlPNL.click({ k: 'suggText', v: 'Norderstraße 5, Norderstedt' }), true);
+    assert.equal(window.__cmlPNL.click({ k: 'suggText', v: 'Rue du Paysan' }), true);
     assert.equal(clicked, 2);
     element = button('Betalen');
     assert.equal(window.__cmlPNL.click({ k: 'sel', v: 'button' }), false);
     assert.equal(clicked, 2);
     location.pathname = '/nl/verzenden/betalen';
-    assert.equal(window.__cmlPNL.click({ k: 'sugg', i: 0 }), false);
+    assert.equal(window.__cmlPNL.click({ k: 'suggText', v: 'Rue du Paysan' }), false);
     assert.equal(clicked, 2);
   } finally { document.querySelectorAll = q; location.pathname = '/nl/verzenden'; }
 });

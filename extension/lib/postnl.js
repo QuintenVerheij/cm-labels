@@ -14,7 +14,7 @@ export const BRACKETS = [20, 50];   // Brief of kaart: the two weights of a post
 export const START = 'https://jouw.postnl.nl/online-versturen/nl-NL/pakket/kiezen';
 const S = {
   sel: v => ({ k: 'sel', v }), btn: v => ({ k: 'btn', v }), val: v => ({ k: 'value', v }), radio: (name, i) => ({ k: 'radio', name, i }),
-  label: v => ({ k: 'label', v }), country: v => ({ k: 'country', v }), sugg: i => ({ k: 'sugg', i }),
+  label: v => ({ k: 'label', v }), country: v => ({ k: 'country', v }),
   suggText: v => ({ k: 'suggText', v }), cookie: { k: 'cookie' }, manualBtn: { k: 'manualBtn' }, extraBtn: { k: 'extraBtn' }, changeBtn: { k: 'changeBtn' },
 };
 const SUCCESS = S.sel('.stamp-alert--success');
