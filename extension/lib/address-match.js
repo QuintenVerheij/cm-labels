@@ -26,10 +26,10 @@ export const Loose = s => tokens(s).join('');
 const key = s => tokens(s).join(' ');
 const isNumber = t => /^\d/.test(t);
 const sameSet = (a, b) => a.length === b.length && [...a].sort().join(' ') === [...b].sort().join(' ');
-// Small words that PostNL leaves out of a street name ("Calle de Alcalá" is "Calle Alcala"). Any other short
-// word tells streets apart: "Rue du Dr Roux" is not "Rue Roux", "Am Markt" is not "Markt", "Via XX Settembre"
-// is not "Via Settembre".
-const SMALL = new Set(['de', 'del', 'della', 'dello', 'delle', 'dei', 'des', 'du', 'd', 'la', 'le', 'l', 'el', 'los', 'las', 'les', 'di', 'da', 'do', 'dos', 'das', 'y', 'i', 'e']);
+// The articles that PostNL leaves out of a street name ("Calle de Alcalá" is "Calle Alcala"). Every other
+// word tells streets apart, however short: "Rue du Dr Roux" is not "Rue Roux", "Am Markt" is not "Markt",
+// "Calle E" is not "Calle D", "Calle Dos de Mayo" is not "Calle Mayo", "Albert I" is not "Albert".
+const SMALL = new Set(['de', 'del', 'della', 'dello', 'delle', 'dei', 'des', 'du', 'la', 'le', 'el', 'los', 'las', 'les', 'di', 'da', 'do', 'das']);
 
 const houseNumber = m => m.Nr + (m.Ext ? (m.Ext.length === 1 ? m.Ext : ' ' + m.Ext) : '');
 
@@ -45,11 +45,13 @@ export function queries(iso, p) {
   return list.filter((x, i) => list.findIndex(y => written(y) === written(x)) === i);
 }
 
-// The postcode as a text of its own in s: "10623" is not in "110623", "111 20" is "11120".
+// The postcode as a text of its own in one line of s: "10623" is not in "110623". A space or dash is taken or
+// left only where the sale's postcode has one ("111 20" is "11120", "L-1234" is "L1234"); numbers that only stand
+// next to each other are not a postcode ("Haus 101 17" is not 10117).
 function hasPostcode(s, postcode) {
-  const pc = tokens(postcode).join('');
-  if (!pc) return false;
-  return new RegExp(`(?<![\\p{L}\\p{N}])${[...pc].join('[\\s-]?')}(?![\\p{L}\\p{N}])`, 'u').test(fold(s));
+  const pc = fold(postcode).trim().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  if (!pc.length) return false;
+  return new RegExp(`(?<![\\p{L}\\p{N}])${pc.join('[ -]?')}(?![\\p{L}\\p{N}])`, 'u').test(fold(s));
 }
 
 // Is this street part ("Stephansplatz 3", "55 RUE DU FAUBOURG SAINT HONORÉ") the street and house number of
@@ -58,22 +60,24 @@ function hasPostcode(s, postcode) {
 //          Without a house number in the sale: those of the street line as written. The street line with its
 //          extra text ("Stephansplatz 5/3") is not a key when it could be split: the extra text goes in its own
 //          fields after the choice.
-//   close: PostNL leaves small words out. The house number with its suffix at the start or the end, the other
-//          numbers in the same order ("Via 4 Novembre 10" is not "Via 10 Novembre 4"), the same words of 4
-//          letters or more, and the same short words but for the small ones (SMALL). "3 Rue Pasteur" is not
-//          "3 Rue Louis Pasteur", "Hauptstraße 12a" is not "Hauptstraße 12".
+//   close: PostNL leaves articles out. The house number with its suffix at the start or the end, the other
+//          numbers in the same order ("Via 4 Novembre 10" is not "Via 10 Novembre 4"), the same other words in
+//          the same order, and the same articles or none on one side ("Rue des Bois" is not "Rue du Bois").
+//          "3 Rue Pasteur" is not "3 Rue Louis Pasteur", "Hauptstraße 12a" is not "Hauptstraße 12".
 // A split that the street line does not back chooses nothing: "Hauptstraße 12-A" is split as number 12 with the
 // extra text A, and number 12 is another house.
 function streetIs(head, p) {
   const m = p.Manual, h = tokens(head);
   if (!h.some(t => !isNumber(t))) return null;
-  if (!m) return h.join(' ') === key(p.StreetLine) ? 'exact' : null;
+  // no house number could be split off: the street line as written, unless a number is in the extra lines
+  if (!m) return h.join(' ') === key(p.StreetLine) && tokens(p.AddressLine).filter(isNumber).every(t => h.includes(t)) ? 'exact' : null;
   const nr = tokens(`${m.Nr}${m.Ext}`).join(''), street = tokens(m.Street);
   if (p.StreetLine && !tokens(p.StreetLine).includes(nr)) return null;
   if ([[...street, nr], [nr, ...street]].some(k => k.join(' ') === h.join(' '))) return 'exact';
-  const split = list => ({ nums: list.filter(isNumber), long: list.filter(t => !isNumber(t) && t.length >= 4), short: list.filter(t => !isNumber(t) && t.length < 4 && !SMALL.has(t)) });
+  const split = list => ({ words: list.filter(t => !isNumber(t) && !SMALL.has(t)), small: list.filter(t => SMALL.has(t)), nums: list.filter(isNumber) });
   const a = split(h), w = split(street);
-  if (!w.long.length || !sameSet(a.long, w.long) || !sameSet(a.short, w.short)) return null;
+  if (!w.words.some(t => t.length >= 4) || a.words.join(' ') !== w.words.join(' ')) return null;
+  if (a.small.length && w.small.length && !sameSet(a.small, w.small)) return null;
   // the house number is the first or the last word; the numbers of the street name follow in their order
   const rest = h[h.length - 1] === nr ? h.slice(0, -1) : h[0] === nr ? h.slice(1) : null;
   return rest && rest.filter(isNumber).join(' ') === w.nums.join(' ') ? 'close' : null;

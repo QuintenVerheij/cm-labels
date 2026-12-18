@@ -68,7 +68,8 @@ test('numbers are compared as numbers: 131 is not "13 1", 53 is not 5/3, 10623 i
   assert.equal(pickSuggestion(BRUSSEL, label('BE', 'Grote Markt 131', '1000')), -1);
   assert.equal(pickSuggestion(WIEN, label('AT', 'Stephansplatz 53', '1010')), -1);
   assert.equal(pickSuggestion(['Hauptstraße 12, 110623 Berlin, Germany'], label('DE', 'Hauptstraße 12', '10623')), -1);
-  assert.equal(pickSuggestion(['Storgatan 5, 111 20 Stockholm, Sweden'], label('SE', 'Storgatan 5', '11120')), 0);
+  assert.equal(pickSuggestion(['Storgatan 5, 111 20 Stockholm, Sweden'], label('SE', 'Storgatan 5', '111 20')), 0);
+  assert.equal(pickSuggestion(['Storgatan 5, 11120 Stockholm, Sweden'], label('SE', 'Storgatan 5', '111 20')), 0);
 });
 
 test('two different suggestions in the best tier choose none; the same text twice chooses the first', () => {
@@ -126,6 +127,26 @@ test('numbers in a street name keep their place, and short words count unless Po
   assert.equal(pickSuggestion(['5 RUE JEAN, 75015 PARIS, France'], label('FR', '5 Rue St Jean', '75015')), -1);
   assert.equal(pickSuggestion(['Markt 5, 10115 Berlin, Germany'], label('DE', 'Am Markt 5', '10115')), -1);
   assert.equal(pickSuggestion(['Via Settembre 5, 00100 Roma, Italy'], label('IT', 'Via XX Settembre 5', '00100')), -1);
+});
+
+test('only articles may be left out: letters, numerals, word order and other articles tell streets apart', () => {
+  const none = (iso, street, pc, sugg) => assert.equal(pickSuggestion([sugg], label(iso, street, pc)), -1, `${street} / ${sugg}`);
+  none('ES', 'Calle E 5', '28830', 'Calle D 5, 28830 San Fernando, MADRID, Spain');
+  none('ES', 'Calle I 5', '28830', 'Calle L 5, 28830 San Fernando, MADRID, Spain');
+  none('ES', 'Calle Mayo 5', '28004', 'Calle Dos de Mayo 5, 28004 Madrid, MADRID, Spain');
+  none('ES', 'Calle Jaume I 5', '08002', 'Calle Jaume 5, 08002 Barcelona, BARCELONA, Spain');
+  none('FR', '5 Rue des Bois', '75001', '5 RUE DU BOIS, 75001 PARIS, France');
+  none('ES', 'Calle del Mar 5', '28004', 'Calle de la Mar 5, 28004 Madrid, MADRID, Spain');
+  none('FR', '5 Rue Louis Pierre', '75001', '5 RUE PIERRE LOUIS, 75001 PARIS, France');
+  assert.equal(sameAddress('Calle D 5\n28830 San Fernando\nSpain', label('ES', 'Calle E 5', '28830')), false);
+  assert.equal(pickSuggestion(['5 RUE PAIX, 75002 PARIS, France'], label('FR', '5 Rue de la Paix', '75002')), 0);
+});
+
+test('a postcode is one text in one line; a number in the extra lines is not lost', () => {
+  assert.equal(pickSuggestion(['Stephansplatz 3, Stiege 10 10, 1020 Wien, Austria'], label('AT', 'Stephansplatz 3', '1010')), -1);
+  assert.equal(pickSuggestion(['Hauptstraße 5, Haus 101 17, 20095 Hamburg, Germany'], label('DE', 'Hauptstraße 5', '10117')), -1);
+  assert.equal(sameAddress('Stephansplatz 3\nTop 10\n10 Wien\nAustria', label('AT', 'Stephansplatz 3', '1010')), false);
+  assert.equal(pickSuggestion(['Hauptstraße, 10117 Berlin, Germany'], label('DE', 'Hauptstraße', '10117', ['12'])), -1);
 });
 
 test('a house number that the street line does not back chooses nothing', () => {
