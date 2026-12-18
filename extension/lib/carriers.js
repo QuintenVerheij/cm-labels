@@ -14,17 +14,18 @@
 //   CONC       optional: the most tabs it fills at once. A module that needs one cart per cookie (a shop that keeps
 //              the cart on its server, so parallel tabs race on it) declares CONC = 1; buildCart never passes it a
 //              larger conc.
-//   buildCart({ stamps, tracked, fallbackEmail, conc, windowId, log, onProgress }) -> result
+//   buildCart({ stamps, tracked, fallbackEmail, shipmentEmail, conc, windowId, log, onProgress }) -> result
 //     stamps   [{ code, iso, weight, country, qty, ids, weights, carrier }]: one group per stamp code ('DE-20') of
 //              this carrier; weight = the bracket (from its BRACKETS), ids = the sales, weights = each sale's grams
 //              in the order of ids, so a module can bracket again (a run saved before weights has none). country
 //              is PostNL's (Dutch) name from countries.psd1: another carrier goes by iso.
 //     tracked  labels from planSales: Id, Iso, Country (PostNL's name), Product, Option, Seen, Grams, First, Last,
-//              Postcode, Town, the address fields (NL: Street, Number, Suffix, SuffixKey; else AddressLine and
+//              Postcode, Town, the address fields (NL: Street, Number, Suffix, SuffixKey; else AddressLine, StreetLine and
 //              Manual), Phone, Email, carrier. Product and Option are the names in methods.psd1, which are
 //              PostNL's: another carrier needs its own mapping to its products (its origin's methods file names
 //              them, or the module maps them). A tracked method is Service tracked (postnl is the older name).
 //     fallbackEmail  for a label that needs an e-mail when Cardmarket has none
+//     shipmentEmail  true: a label without an e-mail gets Cardmarket's shipment address for the sale (PostNL)
 //     conc     the most tabs at once (undefined: the module's default)
 //     windowId the window for the work tabs; log(text): a line for the run log
 //     onProgress(done, total, { items, of }): after every step; done/total count steps (see STEPS), items/of the

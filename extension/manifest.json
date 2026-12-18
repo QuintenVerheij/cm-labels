@@ -51,6 +51,7 @@
   "web_accessible_resources": [
     {
       "resources": [
+        "lib/address-match.js",
         "lib/cardmarket.js",
         "lib/deutschepost.js",
         "lib/esc.js",

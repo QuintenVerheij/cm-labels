@@ -49,7 +49,7 @@ test('NL plans unchanged: the fixture plans exactly as before carriers, apart fr
   const p = planSales(nlSales, nl, 'NL', BRACKETS);
   assert.ok(p.stamps.every(g => g.carrier === 'postnl' && g.weights.length === g.qty));
   assert.ok(p.tracked.every(t => t.carrier === 'postnl'));
-  const bare = ({ carrier, weights, ...rest }) => rest;
+  const bare = ({ carrier, weights, StreetLine, ...rest }) => rest;
   const now = JSON.parse(JSON.stringify({ ...p, stamps: p.stamps.map(bare), tracked: p.tracked.map(bare) }));
   assert.deepEqual(now, before);
   // the fixture covers both brackets, a heavy letter and every tracked branch
@@ -237,4 +237,15 @@ test('carrierModule gives the PostNL module for postnl and the Deutsche Post mod
   assert.equal(carrierModule('postnl', 'x'), postnl);
   assert.equal(carrierModule('deutschepost', 'x'), deutschepost);
   assert.equal(deutschepost.CONC, 1);
+});
+
+test('recipient e-mail: the sale\'s own, else Cardmarket\'s shipment address, else the fallback where mandatory', () => {
+  const { recipientEmail } = postnl;
+  assert.deepEqual(recipientEmail({ Id: '1234567890', Email: 'buyer@example.com' }, { fallbackEmail: 'me@example.com', required: true }), { email: 'buyer@example.com', from: 'cardmarket' });
+  assert.deepEqual(recipientEmail({ Id: '1234567890', Email: '' }), { email: 'shipment-1234567890@cardmarket.com', from: 'shipment' });
+  assert.deepEqual(recipientEmail({ Id: '1234567890', Email: '' }, { shipmentEmail: false, fallbackEmail: 'me@example.com', required: true }), { email: 'me@example.com', from: 'fallback' });
+  assert.deepEqual(recipientEmail({ Id: '1234567890', Email: '' }, { shipmentEmail: false, fallbackEmail: 'me@example.com' }), { email: '', from: 'none' });
+  assert.deepEqual(recipientEmail({ Id: '1234567890', Email: '' }, { shipmentEmail: false, required: true }), { email: '', from: 'missing' });
+  // only a sale number makes a shipment address
+  assert.deepEqual(recipientEmail({ Id: 'x', Email: '' }, { required: true }), { email: '', from: 'missing' });
 });

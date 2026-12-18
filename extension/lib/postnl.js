@@ -5,6 +5,7 @@
 import { ext } from './ext.js';
 import { Tab, sleep } from './tabs.js';
 import { Norm, SuffixKey } from './plan.js';
+import { queries, verdict, sameAddress } from './address-match.js';
 import { count, plural } from './messages.js';
 
 export const NAME = 'PostNL';
@@ -13,8 +14,8 @@ export const BRACKETS = [20, 50];   // Brief of kaart: the two weights of a post
 export const START = 'https://jouw.postnl.nl/online-versturen/nl-NL/pakket/kiezen';
 const S = {
   sel: v => ({ k: 'sel', v }), btn: v => ({ k: 'btn', v }), val: v => ({ k: 'value', v }), radio: (name, i) => ({ k: 'radio', name, i }),
-  label: v => ({ k: 'label', v }), country: v => ({ k: 'country', v }), sugg: i => ({ k: 'sugg', i }),
-  cookie: { k: 'cookie' }, manualBtn: { k: 'manualBtn' }, extraBtn: { k: 'extraBtn' },
+  label: v => ({ k: 'label', v }), country: v => ({ k: 'country', v }),
+  suggText: v => ({ k: 'suggText', v }), cookie: { k: 'cookie' }, manualBtn: { k: 'manualBtn' }, extraBtn: { k: 'extraBtn' }, changeBtn: { k: 'changeBtn' },
 };
 const SUCCESS = S.sel('.stamp-alert--success');
 const euro = s => { const m = String(s).replace(/\s/g, '').match(/([\d.]+),(\d{2})/); return m ? +(m[1].replace(/\./g, '') + '.' + m[2]) : null; };
@@ -50,6 +51,7 @@ async function setCountry(tab, country, log, step) {
   await cookieWall(tab, log);
   step();   // page
   if ((await tab.call('q', 'dest')) === country) return step();
+  const cards = await tab.call('q', 'cards');
   await tab.clickUntil(S.btn('Ander land kiezen'), { exists: S.sel('input[placeholder^=Zoek]') }, { what: 'Ander land kiezen' });
   await fill(tab, S.sel('input[placeholder^=Zoek]'), country, 'country search');
   await tab.waitFor({ all: [{ q: 'countryNames', nonEmpty: true }, { text: 'resultaten gevonden' }] }, 10000, `country list for ${country}`);
@@ -57,7 +59,10 @@ async function setCountry(tab, country, log, step) {
   const name = names.includes(country) ? country : names.length === 1 ? names[0] : null;
   if (!name) throw new Error(`PostNL has no single match for '${country}': ${names.join(', ')}`);
   await tab.clickUntil(S.country(name), { q: 'dest', eq: name }, { what: `country ${name}` });
-  // after a country change PostNL draws the product cards again: wait until they have their names
+  // PostNL draws the product cards of the new country a moment after its name (0.8 s in 2026-12). Until then
+  // the page shows the cards of the country before, and a product chosen from those keeps that country's
+  // price: a label to Denmark at the Dutch price. Wait for other cards, then until they have their names.
+  await tab.waitFor({ q: 'cardsChanged', args: [cards], eq: true }, 15000, `the products of ${name} (the page still shows those of the country before)`);
   await tab.waitFor({ q: 'radioTexts', args: ['package'], nonEmpty: true }, 10000, 'product cards');
   step();   // country
 }
@@ -88,47 +93,121 @@ async function stampFlow(tab, g, log, step) {
   log(`${g.code} x${g.qty}: in its cart (${await tab.call('q', 'total')})`);
 }
 
-// Outside NL: PostNL's address check ("Suggesties" or "niet vinden"). One street line + one clear suggestion
-// -> click it; extra lines, no or no clear suggestion -> the manual fields, as on Cardmarket.
-async function setAddress(tab, p, log) {
-  try { await tab.waitFor({ any: [{ exists: S.sel('.pnl-address-suggestion') }, { exists: S.manualBtn }] }, 8000); } catch { }
-  let texts = [];
-  if (await tab.safe('exists', false, S.sel('.pnl-address-suggestion'))) {
-    await tab.waitFor({ q: 'suggestions', nonEmpty: true }, 5000);
-    texts = await tab.call('q', 'suggestions');
+// ---- The recipient address outside NL.
+// PostNL has two forms, and which country gets which can change, so the page is read (q addr in content/pnl.js):
+//   lookup  postcode, town and one address line; PostNL searches and answers with suggestions or "not found".
+//   direct  street, house number and suffix fields; PostNL checks nothing.
+const STREET = S.sel('input[name=streetName]'), LINE = S.sel('textarea[formcontrolname=addressLine]');
+const LIMIT = 35;   // PostNL's limit for the street, the house number, the suffix, the town and each extra field
+const FORM = name => ({ q: 'addrForm', eq: name });
+
+// The separate address fields: the direct form, or the manual fields of the lookup form.
+async function fillFields(tab, p, why) {
+  let m = p.Manual;
+  if (!m) {
+    // No house number in the address: the whole line is the street, where PostNL takes a street without a number.
+    if (!(await tab.call('q', 'addr')).nrOptional) throw new Error(`${why}'${p.AddressLine}' has no street + house number, and PostNL needs a house number for ${p.Country}`);
+    m = { Street: p.AddressLine, Nr: '', Ext: '', Fields: {} };
   }
-  let k = -1;
-  if (texts.length) {
-    const pc = Norm(p.Postcode), nrs = p.AddressLine.match(/\d+/g) || [];
-    let fit = texts.map((t, i) => [t, i]).filter(([t]) => Norm(t).includes(pc) && nrs.some(n => new RegExp(`(?<!\\d)${n}(?!\\d)`).test(t))).map(([, i]) => i);
-    if (fit.length > 1 && p.Manual) { const stem = Norm(p.Manual.Street).slice(0, 5); fit = fit.filter(i => stem && Norm(texts[i]).includes(stem)); }
-    if (fit.length === 1) k = fit[0];
+  for (const [what, v] of [['street', m.Street], ['house number', m.Nr], ['house number suffix', m.Ext], ['city', p.Town]]) {
+    if (String(v ?? '').length > LIMIT) throw new Error(`${why}${what} '${v}' is longer than ${LIMIT} characters (PostNL limit); shorten it by hand`);
   }
-  if (k >= 0 && !(p.Manual && p.Manual.Extra)) {
-    log(`${p.Id}: suggestion ${texts[k]}`);
-    await tab.clickUntil(S.sugg(k), { not: { exists: S.sel('.pnl-address-suggestion') } }, { what: 'address suggestion' });
-    return false;
-  }
-  const why = p.Manual && p.Manual.Extra ? 'extra address lines' : texts.length ? `no clear suggestion (${texts.join(' | ')})` : 'PostNL did not find the address';
-  if (!p.Manual) throw new Error(`${why}, and '${p.AddressLine}' has no street + house number to fill in by hand`);
-  if (!(await tab.safe('exists', false, S.manualBtn))) throw new Error(`${why}, and PostNL shows no link for the manual address fields`);
-  await tab.clickUntil(S.manualBtn, { exists: S.sel('input[name=streetName]') }, { what: 'manual address fields' });
-  const m = p.Manual;
-  await fill(tab, S.sel('input[name=streetName]'), m.Street, 'Straatnaam');
+  await fill(tab, STREET, m.Street, 'Straatnaam');
   await fill(tab, S.label('Huisnummer'), m.Nr, 'Huisnummer');
   await fill(tab, S.label('Toevoeging'), m.Ext, 'Toevoeging');
-  if (Object.keys(m.Fields).length) {
-    await tab.clickUntil(S.extraBtn, { exists: S.label('Gebouw') }, { what: 'extra address fields' });
-    for (const [f, v] of Object.entries(m.Fields)) await fill(tab, S.label(f), v, f);
-  }
+  await extraFields(tab, m.Fields);
   await fill(tab, S.sel('input[name=postalCode]'), p.Postcode, 'Postcode');
   await fill(tab, S.sel('input[name=town]'), p.Town, 'Plaats');
-  log(`${p.Id}: manual address (${why}): ${m.Street} | ${m.Nr}${m.Ext ? ' ' + m.Ext : ''}${Object.entries(m.Fields).map(([f, v]) => ` | ${f}: ${v}`).join('')} - PostNL does not check it`);
+  return m;
+}
+async function extraFields(tab, fields) {
+  if (!Object.keys(fields || {}).length) return;
+  await tab.clickUntil(S.extraBtn, { exists: S.label('Gebouw') }, { what: 'extra address fields' });
+  for (const [f, v] of Object.entries(fields)) await fill(tab, S.label(f), v, f);
+}
+const written = m => [m.Street, [m.Nr, m.Ext].filter(Boolean).join(' ') || '(no house number)', ...Object.entries(m.Fields || {}).map(([f, v]) => `${f}: ${v}`)].join(' | ');
+
+// PostNL's answer to a search: suggestions or "not found", with no search under way, read twice the same.
+// before: the answer to the search before this one. A new search starts a moment after the text changes, so
+// the same answer counts only after 1.2 s. null: no answer in time.
+const answerOf = st => (st && !st.loading && (st.notFound || st.suggestions.length) ? JSON.stringify(st) : null);
+async function answer(tab, before, ms = 10000) {
+  let last = null;
+  for (const t = Date.now(); Date.now() - t < ms; await sleep(150)) {
+    await tab.poll();
+    const st = await tab.safe('q', null, 'addr');
+    const sig = answerOf(st);
+    if (sig && sig === last && (sig !== before || Date.now() - t > 1200)) return st;
+    last = sig;
+  }
+  return null;
+}
+
+// The lookup form. Search with the street and house number only, then with the street line as written; choose
+// a suggestion only when it is the address (pickSuggestion), and compare the address PostNL then shows. Extra
+// address text goes in after the choice, through "Adres wijzigen". No clear answer: the manual fields.
+// Returns true when the address was typed in by hand and PostNL did not check it.
+async function lookupAddress(tab, p, log) {
+  await fill(tab, S.sel('input[name=postalCode]'), p.Postcode, 'Postcode');
+  await fill(tab, S.sel('input[name=town]'), p.Town, 'Plaats');
+  const tried = [];
+  let before = answerOf(await tab.safe('q', null, 'addr'));   // an answer to the postcode and town alone
+  for (const line of queries(p.Iso, p)) {
+    await fill(tab, LINE, line, 'Aanvullende adresgegevens');
+    let st = await answer(tab, before);
+    if (!st) {   // no answer: type the line again, once
+      await tab.safe('fill', null, LINE, '');
+      await fill(tab, LINE, line, 'Aanvullende adresgegevens');
+      st = await answer(tab, null);
+    }
+    before = answerOf(st) ?? before;
+    const { text, why } = verdict(st, p);
+    if (!text) { tried.push(`'${line}': ${why}`); continue; }
+    await tab.clickUntil(S.suggText(text), FORM('chosen'), { what: `address suggestion '${text}'` });
+    const box = (await tab.call('q', 'addr')).box;
+    if (!sameAddress(box, p)) throw new Error(`PostNL shows '${box.replace(/\s+/g, ' ')}' after the suggestion '${text}'; that is not ${p.Postcode} '${p.AddressLine}'`);
+    log(`${p.Id}: suggestion ${text}`);
+    const fields = p.Manual?.Fields || {};
+    if (Object.keys(fields).length) {
+      await tab.clickUntil(S.changeBtn, { exists: STREET }, { what: 'Adres wijzigen' });
+      if (!(await tab.call('q', 'value', 'input[name=streetName]'))) throw new Error(`PostNL shows no street after 'Adres wijzigen' for the suggestion '${text}'`);
+      await extraFields(tab, fields);
+      log(`${p.Id}: extra address fields added to the suggestion${Object.entries(fields).map(([f, v]) => ` | ${f}: ${v}`).join('')}`);
+    }
+    return false;
+  }
+  const why = tried.join('; ');
+  if (!(await tab.safe('exists', false, S.manualBtn))) throw new Error(`${why}; and PostNL shows no link for the manual address fields`);
+  await tab.clickUntil(S.manualBtn, { exists: STREET }, { what: 'manual address fields' });
+  const m = await fillFields(tab, p, `${why}; `);
+  log(`${p.Id}: manual address (${why}): ${written(m)} - PostNL does not check it`);
   return true;
 }
 
+async function foreignAddress(tab, p, log) {
+  try { await tab.waitFor({ any: [FORM('lookup'), FORM('direct')] }, 10000); } catch {
+    const st = await tab.safe('q', null, 'addr');
+    throw new Error(st?.form ? `PostNL shows the address form in the state '${st.form}' at the start; cm-labels fills only a new form` : 'PostNL shows no address fields that cm-labels knows (the form changed?)');
+  }
+  if ((await tab.call('q', 'addrForm')) === 'lookup') return lookupAddress(tab, p, log);
+  const m = await fillFields(tab, p, '');
+  log(`${p.Id}: address fields: ${written(m)} - PostNL has no address check for ${p.Country}`);
+  return true;
+}
+
+// The recipient e-mail, and where it comes from. Cardmarket's own for the sale wins. Without one: Cardmarket's
+// shipment address for the sale (shipment-<sale number>@cardmarket.com, which Cardmarket forwards to the buyer;
+// a setting, on by default), so the buyer gets PostNL's track & trace mail and a country where PostNL makes the
+// field mandatory needs no address of the seller. Else the seller's fallback, only where the field is mandatory.
+export function recipientEmail(p, { shipmentEmail = true, fallbackEmail = '', required = false } = {}) {
+  if (p.Email) return { email: p.Email, from: 'cardmarket' };
+  if (shipmentEmail && /^\d+$/.test(String(p.Id ?? ''))) return { email: `shipment-${p.Id}@cardmarket.com`, from: 'shipment' };
+  if (required && fallbackEmail) return { email: fallbackEmail, from: 'fallback' };
+  return { email: '', from: required ? 'missing' : 'none' };
+}
+
 // Tracked label: product, weight band, option, recipient, address, phone/e-mail as on Cardmarket.
-async function trackedFlow(tab, p, { fallbackEmail, log, step }) {
+async function trackedFlow(tab, p, { fallbackEmail, shipmentEmail, log, step }) {
   await setCountry(tab, p.Country, log, step);
   let k = pick(await tab.call('q', 'radioTexts', 'package'), p.Product, 'product');
   await tab.clickUntil(S.radio('package', k), { all: [{ checked: S.radio('package', k) }, { exists: S.sel('input[name=senderOptions]') }] }, { what: p.Product });
@@ -177,19 +256,22 @@ async function trackedFlow(tab, p, { fallbackEmail, log, step }) {
     if (Norm((found[1] || '').replace(/^\S+\s+/, '')) !== Norm(p.Town)) throw new Error(`PostNL city '${found[1]}' differs from Cardmarket '${p.Town}'`);
     step();   // address
   } else {
-    await fill(tab, S.sel('input[name=postalCode]'), p.Postcode, 'Postcode');
-    await fill(tab, S.sel('input[name=town]'), p.Town, 'Plaats');
-    await fill(tab, S.sel('textarea[formcontrolname=addressLine]'), p.AddressLine, 'Aanvullende adresgegevens');
-    manual = await setAddress(tab, p, log);
+    manual = await foreignAddress(tab, p, log);
     step();   // address
-    await fill(tab, S.sel('input[name=phoneNumber]'), p.Phone, 'Telefoon');
+    // The phone number is optional: one that PostNL rejects is taken out, the label is still made.
+    if (p.Phone) {
+      await fill(tab, S.sel('input[name=phoneNumber]'), p.Phone, 'Telefoon');
+      await sleep(300);
+      if (/invalid:phoneNumber/.test(await tab.call('q', 'errors'))) {
+        await tab.call('fill', S.sel('input[name=phoneNumber]'), '');
+        log(`${p.Id}: PostNL rejects the phone number '${p.Phone}'; it is not sent`);
+      }
+    }
   }
-  let email = p.Email;
-  if (!email && await tab.call('q', 'emailRequired')) {
-    if (!fallbackEmail) throw new Error(`PostNL requires an e-mail address for ${p.Country} and Cardmarket has none; set a fallback e-mail in Settings`);
-    email = fallbackEmail;
-    log(`${p.Id}: e-mail required for ${p.Country}: using the fallback e-mail`);
-  }
+  const { email, from } = recipientEmail(p, { shipmentEmail, fallbackEmail, required: !p.Email && await tab.call('q', 'emailRequired') });
+  if (from === 'missing') throw new Error(`PostNL requires an e-mail address for ${p.Country} and Cardmarket has none; set a fallback e-mail in Settings`);
+  if (from === 'shipment') log(`${p.Id}: no e-mail on the sale: using Cardmarket's shipment address ${email}`);
+  if (from === 'fallback') log(`${p.Id}: e-mail required for ${p.Country}: using the fallback e-mail`);
   await fill(tab, S.sel('input[name=emailAddress]'), email, 'E-mailadres');
   await sleep(300);
   const err = await tab.call('q', 'errors');
@@ -209,7 +291,7 @@ export const STEPS = { stamp: 6, tracked: 9, merge: 3 };
 // All items in parallel (at most conc tabs at once); merge the carts into the first successful tab.
 // onProgress(done, total, { items, of }): after every step of every item (see STEPS), for a progress bar;
 // done/total count steps, items/of count the finished items. A failed item counts all its steps as done.
-export async function buildCart({ stamps, tracked, fallbackEmail, conc = 6, windowId, log, onProgress = () => {} }) {
+export async function buildCart({ stamps, tracked, fallbackEmail, shipmentEmail = true, conc = 6, windowId, log, onProgress = () => {} }) {
   const items = [...stamps.map(g => ({ kind: 'stamp', key: `${g.code} x${g.qty}`, g })), ...tracked.map(p => ({ kind: 'tracked', key: `${p.Id} ${p.Iso}`, p }))];
   const results = []; let next = 0, done = 0;
   const total = items.reduce((a, it) => a + STEPS[it.kind], 0) + STEPS.merge;
@@ -226,7 +308,7 @@ export async function buildCart({ stamps, tracked, fallbackEmail, conc = 6, wind
       try {
         const t = Date.now();
         if (it.kind === 'stamp') await stampFlow(tab, it.g, log, step);
-        else Object.assign(r, await trackedFlow(tab, it.p, { fallbackEmail, log, step }));
+        else Object.assign(r, await trackedFlow(tab, it.p, { fallbackEmail, shipmentEmail, log, step }));
         r.ok = true; r.ms = Date.now() - t;
         r.order = await tab.call('q', 'order'); r.total = euro(await tab.call('q', 'total'));
         if (!r.order) throw new Error('PostNL has no cart (current-order) in this tab');

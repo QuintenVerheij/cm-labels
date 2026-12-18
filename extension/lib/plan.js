@@ -112,6 +112,7 @@ function trackedPlan(s, m, cfg, origin) {
   } else {
     if (p.Town.length > 35) throw new Error(`city '${p.Town}' is longer than 35 characters (PostNL limit)`);
     p.AddressLine = [...s.extras, s.street].filter(Boolean).join(', ');
+    p.StreetLine = s.street;   // the street line as written: PostNL's address search takes no extra lines
     p.Manual = splitStreet(s.iso, s.street, s.extras);
     if (!p.Manual) p.warnings.push('no street + house number found; only PostNL address suggestions can be used');
     // A domestic sale outside NL shows the origin's own layout: street, number + suffix, then extras.

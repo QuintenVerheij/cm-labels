@@ -12,7 +12,7 @@
     return m[0];
   };
   const countryOptions = () => [...document.querySelectorAll('[role=dialog] span,dialog span,.cdk-overlay-pane span')]
-    .filter(e => !e.children.length && e.innerText.trim() && !/resultaten gevonden|Gefilterd/.test(e.innerText));
+    .filter(e => !e.children.length && e.innerText.trim() && !/resultaten gevonden|Gefilterd|Opent in nieuw venster/.test(e.innerText));
   // PostNL's cookie wall (a web component with a shadow root, sometimes plain page buttons) blocks the tab until
   // answered, and it can come at any moment. Answer "only needed cookies"; only a visible button counts.
   const REFUSE = ['Alles weigeren', 'Weigeren', 'Alleen noodzakelijke cookies', 'Alleen noodzakelijk'];
@@ -28,8 +28,12 @@
   // A click is refused on the payment page and on any button or link whose text speaks of paying or ordering.
   const NEVER_CLICK = /betal|bestel|afrekenen|pay|order/i;
   // Only buttons and links are read by text; an address suggestion or a country is the customer's own text ("Norderstedt").
-  const TEXT_CHECKED = new Set(['btn', 'sel', 'manualBtn', 'extraBtn']);
-  const suggestionSel = '.pnl-address-suggestion-item';
+  const TEXT_CHECKED = new Set(['btn', 'sel', 'manualBtn', 'extraBtn', 'changeBtn']);
+  // A new search that finds nothing can leave the old suggestion buttons in the page: only a visible one counts.
+  const suggItems = () => [...document.querySelectorAll('.pnl-address-suggestion-item')].filter(visible);
+  const oneLine = e => (e.innerText || '').replace(/\s+/g, ' ').trim();
+  const shown = sel => [...document.querySelectorAll(sel)].find(visible) || null;
+  const houseNumber = () => { try { return byLabel('Huisnummer'); } catch { return null; } };
 
   function find(s) {
     switch (s.k) {
@@ -40,7 +44,8 @@
       case 'label': return byLabel(s.v);
       case 'cookie': return cookieBtn();
       case 'country': { const o = countryOptions(); return o.find(e => e.innerText.trim() === s.v) || (o.length === 1 ? o[0] : null); }
-      case 'sugg': return document.querySelectorAll(suggestionSel)[s.i];
+      case 'suggText': return suggItems().find(b => oneLine(b) === s.v);
+      case 'changeBtn': return [...document.querySelectorAll('button,a')].find(b => visible(b) && /^Adres wijzigen$/.test(oneLine(b)));
       case 'manualBtn': return [...document.querySelectorAll('button')].find(b => /losse adresvelden|zelf invullen zonder controle/.test(b.textContent));
       case 'extraBtn': return [...document.querySelectorAll('button,a')].find(e => /extra adresgegevens/.test(e.textContent));
       default: throw new Error(`unknown spec ${JSON.stringify(s)}`);
@@ -52,11 +57,35 @@
     dest: () => (document.body.innerText.split('Wat is de bestemming?')[1] || '').split('Ander land')[0].trim(),
     qty: () => (document.querySelector('.stepper-number-input') || {}).value,
     total: () => (document.body.innerText.split('Totaalbedrag (incl. btw):').pop() || '').split(/Nog iets|Onthouden/)[0].replace(/\s+/g, ''),
+    // The product cards with their weights and prices, as one text: it changes when PostNL draws the cards of
+    // another country.
+    cards: () => [...document.querySelectorAll('input[name=package]')].map(i => IT(lbl(i)).replace(/\s+/g, ' ')).join(' | '),
+    cardsChanged: before => { const now = Q.cards(); return !!now && now !== before; },
     radioTexts: name => [...document.querySelectorAll(`input[name="${name}"]`)].map(i => IT(lbl(i)).split('\n')[0].trim()),
     bands: () => [...document.querySelectorAll('input[name=weight]')].map(i => IT(lbl(i)).replace(/\s+/g, ' ')),
     checkedValues: () => [...document.querySelectorAll('input[type=radio]:checked')].map(r => r.value),
     countryNames: () => countryOptions().map(e => e.innerText.trim()),
-    suggestions: () => [...document.querySelectorAll(suggestionSel)].map(b => b.innerText.replace(/\s+/g, ' ').trim()),
+    suggestions: () => suggItems().map(oneLine),
+    // The recipient address outside NL. form: lookup (postcode, town and one address line that PostNL searches
+    // with), direct (street, number and suffix fields, no check), chosen (a suggestion was chosen: the green box
+    // and "Adres wijzigen"), manual (the direct fields of the lookup form: "Het adres wordt niet meer gecheckt"),
+    // or null (none of these on the page). loading: PostNL searches. notFound: "we kunnen het adres niet vinden".
+    // nrOptional: the house number label says "niet verplicht". box: the text of the green box.
+    addr: () => {
+      const line = shown('textarea[formcontrolname=addressLine]'), street = shown('input[name=streetName]');
+      const box = shown('.stamp-alert--success'), nr = street ? houseNumber() : null;
+      const info = [...document.querySelectorAll('.stamp-alert--information')].some(e => visible(e) && /niet meer gecheckt/.test(e.innerText || ''));
+      return {
+        form: line ? 'lookup' : street ? (info ? 'manual' : 'direct') : box ? 'chosen' : null,
+        loading: !!shown('.loading'),
+        notFound: [...document.querySelectorAll('.stamp-alert--error')].some(e => visible(e) && /niet vinden/i.test(e.innerText || '')),
+        suggestions: suggItems().map(oneLine),
+        manualBtn: !!find({ k: 'manualBtn' }), changeBtn: !!find({ k: 'changeBtn' }),
+        nrOptional: !!nr && /niet verplicht/.test(nr.labels[0].innerText), box: box ? IT(box) : '',
+      };
+    },
+    addrForm: () => Q.addr().form,
+    value: sel => document.querySelector(sel)?.value ?? null,
     successLines: () => IT(document.querySelector('.stamp-alert--success')).split('\n').map(x => x.trim()).filter(Boolean),
     suffixOptions: () => [...(document.querySelector('select[formcontrolname=houseNumberSuffix]')?.options || [])].map(o => o.text.trim()),
     emailRequired: () => !(document.querySelector('input[name=emailAddress]')?.labels?.[0]?.innerText || 'niet verplicht').includes('niet verplicht'),
