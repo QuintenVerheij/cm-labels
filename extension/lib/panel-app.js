@@ -193,8 +193,8 @@ export async function start({ saleId, list }) {
     if (origins.length && !(await hasOrigins(origins))) throw new Error(t('err.access', { hosts: origins.map(hostOf).join(t('list.and')) }));
     const me = await ext.tabs.getCurrent();
     state.cart = null;
-    const { fallbackEmail } = await getSettings();
-    state.cart = await buildCart({ stamps, tracked, fallbackEmail, windowId: me.windowId, log, onProgress: (n, of, it) => { state.progress = [n, of, it]; render(); } });
+    const { fallbackEmail, shipmentEmail } = await getSettings();
+    state.cart = await buildCart({ stamps, tracked, fallbackEmail, shipmentEmail, windowId: me.windowId, log, onProgress: (n, of, it) => { state.progress = [n, of, it]; render(); } });
     const failed = abortedError(state.cart);
     // shown as the error; the carts that were made still show (none made: as if no cart was tried)
     if (failed) { if (state.cart.carts.every(c => c.aborted)) state.cart = null; throw new Error(failed); }

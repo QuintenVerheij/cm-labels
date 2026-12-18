@@ -51,6 +51,7 @@ The `.xpi` from `pack.mjs` is unsigned and is the same archive as the `.zip`. Re
 ## Settings
 
 - **Label printer, die-cut or continuous roll.** On a continuous roll the label height is the cut length, and a feed adds blank space after each label so the cut does not touch the text. The cut itself is a setting of the printer driver: choose the roll and the cut after each label there. To cut along the other side, turn the label with the rotation.
+- **Recipient e-mail for PostNL.** A sale page that shows an e-mail address gives that one. Without one, PostNL gets `shipment-<sale number>@cardmarket.com`, which Cardmarket forwards to the buyer, so the buyer gets the track & trace mail and no country needs an address of yours. Switch this off in Settings to get the older rule: your fallback e-mail, and only where PostNL makes the field mandatory.
 - **Images and fonts in the layout.** Upload an image (PNG, JPG, GIF, WebP, BMP or SVG) or a font (TTF, OTF, WOFF or WOFF2). An image is made black and white with one pixel for each printer dot, with a threshold and an optional dither. Use it as `<img src="asset:name">`. Use a font by its name in `font-family`. Together they may take 2 MB of the browser's storage.
 
 ## The Run tab

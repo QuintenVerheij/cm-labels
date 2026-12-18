@@ -195,8 +195,19 @@ async function foreignAddress(tab, p, log) {
   return true;
 }
 
+// The recipient e-mail, and where it comes from. Cardmarket's own for the sale wins. Without one: Cardmarket's
+// shipment address for the sale (shipment-<sale number>@cardmarket.com, which Cardmarket forwards to the buyer;
+// a setting, on by default), so the buyer gets PostNL's track & trace mail and a country where PostNL makes the
+// field mandatory needs no address of the seller. Else the seller's fallback, only where the field is mandatory.
+export function recipientEmail(p, { shipmentEmail = true, fallbackEmail = '', required = false } = {}) {
+  if (p.Email) return { email: p.Email, from: 'cardmarket' };
+  if (shipmentEmail && /^\d+$/.test(String(p.Id ?? ''))) return { email: `shipment-${p.Id}@cardmarket.com`, from: 'shipment' };
+  if (required && fallbackEmail) return { email: fallbackEmail, from: 'fallback' };
+  return { email: '', from: required ? 'missing' : 'none' };
+}
+
 // Tracked label: product, weight band, option, recipient, address, phone/e-mail as on Cardmarket.
-async function trackedFlow(tab, p, { fallbackEmail, log, step }) {
+async function trackedFlow(tab, p, { fallbackEmail, shipmentEmail, log, step }) {
   await setCountry(tab, p.Country, log, step);
   let k = pick(await tab.call('q', 'radioTexts', 'package'), p.Product, 'product');
   await tab.clickUntil(S.radio('package', k), { all: [{ checked: S.radio('package', k) }, { exists: S.sel('input[name=senderOptions]') }] }, { what: p.Product });
@@ -257,12 +268,10 @@ async function trackedFlow(tab, p, { fallbackEmail, log, step }) {
       }
     }
   }
-  let email = p.Email;
-  if (!email && await tab.call('q', 'emailRequired')) {
-    if (!fallbackEmail) throw new Error(`PostNL requires an e-mail address for ${p.Country} and Cardmarket has none; set a fallback e-mail in Settings`);
-    email = fallbackEmail;
-    log(`${p.Id}: e-mail required for ${p.Country}: using the fallback e-mail`);
-  }
+  const { email, from } = recipientEmail(p, { shipmentEmail, fallbackEmail, required: !p.Email && await tab.call('q', 'emailRequired') });
+  if (from === 'missing') throw new Error(`PostNL requires an e-mail address for ${p.Country} and Cardmarket has none; set a fallback e-mail in Settings`);
+  if (from === 'shipment') log(`${p.Id}: no e-mail on the sale: using Cardmarket's shipment address ${email}`);
+  if (from === 'fallback') log(`${p.Id}: e-mail required for ${p.Country}: using the fallback e-mail`);
   await fill(tab, S.sel('input[name=emailAddress]'), email, 'E-mailadres');
   await sleep(300);
   const err = await tab.call('q', 'errors');
@@ -282,7 +291,7 @@ export const STEPS = { stamp: 6, tracked: 9, merge: 3 };
 // All items in parallel (at most conc tabs at once); merge the carts into the first successful tab.
 // onProgress(done, total, { items, of }): after every step of every item (see STEPS), for a progress bar;
 // done/total count steps, items/of count the finished items. A failed item counts all its steps as done.
-export async function buildCart({ stamps, tracked, fallbackEmail, conc = 6, windowId, log, onProgress = () => {} }) {
+export async function buildCart({ stamps, tracked, fallbackEmail, shipmentEmail = true, conc = 6, windowId, log, onProgress = () => {} }) {
   const items = [...stamps.map(g => ({ kind: 'stamp', key: `${g.code} x${g.qty}`, g })), ...tracked.map(p => ({ kind: 'tracked', key: `${p.Id} ${p.Iso}`, p }))];
   const results = []; let next = 0, done = 0;
   const total = items.reduce((a, it) => a + STEPS[it.kind], 0) + STEPS.merge;
@@ -299,7 +308,7 @@ export async function buildCart({ stamps, tracked, fallbackEmail, conc = 6, wind
       try {
         const t = Date.now();
         if (it.kind === 'stamp') await stampFlow(tab, it.g, log, step);
-        else Object.assign(r, await trackedFlow(tab, it.p, { fallbackEmail, log, step }));
+        else Object.assign(r, await trackedFlow(tab, it.p, { fallbackEmail, shipmentEmail, log, step }));
         r.ok = true; r.ms = Date.now() - t;
         r.order = await tab.call('q', 'order'); r.total = euro(await tab.call('q', 'total'));
         if (!r.order) throw new Error('PostNL has no cart (current-order) in this tab');

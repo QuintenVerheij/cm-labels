@@ -88,7 +88,7 @@ async function cart({ stamps, tracked }) {
   for (const c of carriersOf(stamps, tracked)) log(t('log.cartStart', { carrier: carrierName(c), codes: stamps.filter(g => g.carrier === c).length, labels: tracked.filter(p => p.carrier === c).length }));
   const started = Date.now();
   try {
-    state.cart = await buildCart({ stamps, tracked, fallbackEmail: settings.fallbackEmail, windowId: me.windowId, log, onProgress: (n, of, it) => { state.progress = [n, of, it]; renderProgress(); } });
+    state.cart = await buildCart({ stamps, tracked, fallbackEmail: settings.fallbackEmail, shipmentEmail: settings.shipmentEmail, windowId: me.windowId, log, onProgress: (n, of, it) => { state.progress = [n, of, it]; renderProgress(); } });
   } catch (e) { state.cart = { carts: [], error: e.message, seconds: 0 }; throw e; }
   state.cart.seconds = Math.round((Date.now() - started) / 100) / 10;
   const failed = abortedError(state.cart);
@@ -297,7 +297,7 @@ const showLayoutNote = own => { $('#htmlinfo').dataset.own = own ? '1' : ''; $('
 const paperName = g => Object.keys(PAPERS).find(k => PAPERS[k][0] === +g.paperW && PAPERS[k][1] === +g.paperH) || 'custom';
 function fillSettingsForm() {
   const g = sheetOf(settings);
-  $('#lw').value = settings.width; $('#lh').value = settings.height; $('#rotate').value = String(settings.rotate || 0); $('#media').value = settings.media || 'label'; $('#feed').value = settings.feed || 0; $('#femail').value = settings.fallbackEmail; $('#shopcountry').value = settings.country; $('#shoppostcode').value = settings.postcode;
+  $('#lw').value = settings.width; $('#lh').value = settings.height; $('#rotate').value = String(settings.rotate || 0); $('#media').value = settings.media || 'label'; $('#feed').value = settings.feed || 0; $('#femail').value = settings.fallbackEmail; $('#shipmail').checked = settings.shipmentEmail !== false; $('#shopcountry').value = settings.country; $('#shoppostcode').value = settings.postcode;
   for (const r of document.querySelectorAll('input[name=papermode]')) r.checked = r.value === (g.on ? 'sheet' : 'printer');
   $('#paper').value = paperName(g); $('#pw').value = g.paperW; $('#ph').value = g.paperH; $('#cols').value = g.cols; $('#rows').value = g.rows;
   $('#html').value = settings.html || defaultFor(settings);
@@ -363,7 +363,7 @@ $('#savesettings').onclick = async () => {
   // a new grid: start again at position 1
   const old = sheetOf(settings);
   if (f.sheet.cols !== old.cols || f.sheet.rows !== old.rows) f.sheet.start = 1;
-  await saveSettings({ ...f, uiLang: $('#uilang').value, fallbackEmail: femail, country: $('#shopcountry').value, postcode: $('#shoppostcode').value.trim().toUpperCase(), html: isDefault ? '' : html });
+  await saveSettings({ ...f, uiLang: $('#uilang').value, fallbackEmail: femail, shipmentEmail: $('#shipmail').checked, country: $('#shopcountry').value, postcode: $('#shoppostcode').value.trim().toUpperCase(), html: isDefault ? '' : html });
   const e = effective(f);
   applyLang();
   const where = f.sheet.on ? t('saved.sheet', { cols: f.sheet.cols, rows: f.sheet.rows, w: mm(e.width), h: mm(e.height), pw: mm(f.sheet.paperW), ph: mm(f.sheet.paperH) })
